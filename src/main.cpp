@@ -40,7 +40,7 @@ uint32_t lastMqttPub   = 0;
 
 
 // ================= CẤU HÌNH UPDATE ONLINE (OTA TỪ GITHUB) =================
-#define FW_VERSION "v2.5"
+#define FW_VERSION "v2.6"
 #ifdef ST7789_DRIVER
   const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/st7789/firmware.bin";
 #else
@@ -166,6 +166,19 @@ int        bleListCount = 0;
 bool       bleScanRunning = false;
 bool       bleScanReqWeb  = false;
 
+#define MAX_SAVED_BMS 5
+struct SavedBms {
+  char    name[20];
+  char    mac[18];
+  uint8_t addrType;
+  bool    is32s;
+};
+SavedBms savedBms[MAX_SAVED_BMS];
+int      savedBmsCount = 0;
+int      activeBmsIdx  = -1;
+int      reqSwitchBms  = -1; // >=0: yêu cầu đổi kết nối sang BMS chỉ định trong loop()
+
+
 
 uint8_t  jkBuf[340];
 uint16_t jkBufLen    = 0;
@@ -232,6 +245,12 @@ void loadSettingsAndHistory() {
   totalCycles   = prefs.getUInt("cycles", 0);
   totalKwh      = prefs.getFloat("totKwh", 0.0f);
   historyCount  = constrain(prefs.getInt("hCount", 0), 0, MAX_HISTORY);
+  savedBmsCount = constrain(prefs.getInt("bmsCnt", 0), 0, MAX_SAVED_BMS);
+  activeBmsIdx  = prefs.getInt("bmsIdx", -1);
+  for (int i = 0; i < savedBmsCount; i++) {
+    char k[12]; snprintf(k, sizeof(k), "bms_%d", i);
+    prefs.getBytes(k, &savedBms[i], sizeof(SavedBms));
+  }
 
   for (int i = 0; i < historyCount; i++) {
     char key[12];
@@ -255,6 +274,51 @@ void saveSettings() {
   prefs.putBool("fanAuto", fanAutoMode);
   prefs.putInt("fanPct", fanManualPct);
   prefs.end();
+}
+
+
+void persistSavedBms() {
+  prefs.begin("zxd4000", false);
+  prefs.putInt("bmsCnt", savedBmsCount);
+  prefs.putInt("bmsIdx", activeBmsIdx);
+  for (int i = 0; i < savedBmsCount; i++) {
+    char k[12]; snprintf(k, sizeof(k), "bms_%d", i);
+    prefs.putBytes(k, &savedBms[i], sizeof(SavedBms));
+  }
+  prefs.end();
+}
+
+int upsertSavedBms(const String& name, const String& mac, uint8_t addrType, bool is32s) {
+  String macUp = mac; macUp.toUpperCase();
+  for (int i = 0; i < savedBmsCount; i++) {
+    if (String(savedBms[i].mac).equalsIgnoreCase(macUp)) {
+      if (name.length() > 0) strncpy(savedBms[i].name, name.c_str(), 19);
+      savedBms[i].name[19] = '\0';
+      savedBms[i].addrType = addrType;
+      savedBms[i].is32s    = is32s;
+      activeBmsIdx = i;
+      persistSavedBms();
+      return i;
+    }
+  }
+  int slot = (savedBmsCount < MAX_SAVED_BMS) ? savedBmsCount++ : (MAX_SAVED_BMS - 1);
+  String finalName = name.length() > 0 ? name : ("JK_" + macUp.substring(macUp.length() - 5));
+  strncpy(savedBms[slot].name, finalName.c_str(), 19); savedBms[slot].name[19] = '\0';
+  strncpy(savedBms[slot].mac,  macUp.c_str(), 17);     savedBms[slot].mac[17]  = '\0';
+  savedBms[slot].addrType = addrType;
+  savedBms[slot].is32s    = is32s;
+  activeBmsIdx = slot;
+  persistSavedBms();
+  return slot;
+}
+
+void deleteSavedBms(int idx) {
+  if (idx < 0 || idx >= savedBmsCount) return;
+  for (int i = idx; i < savedBmsCount - 1; i++) savedBms[i] = savedBms[i + 1];
+  savedBmsCount--;
+  if (activeBmsIdx == idx) activeBmsIdx = -1;
+  else if (activeBmsIdx > idx) activeBmsIdx--;
+  persistSavedBms();
 }
 
 void saveJkMac() {
@@ -501,6 +565,7 @@ bool scanAndConnectJkBms() {
       jkAddrType = dev.getAddress().getType();
       jkName     = name.length() > 0 ? name : jkMac;
       saveJkMac();
+      upsertSavedBms(jkName, jkMac, jkAddrType, jk32sMode);
       pScan->clearResults();
       return connectJkBmsByMac(jkMac, jkAddrType);
     }
@@ -887,9 +952,15 @@ void drawBmsDynamic() {
 
 void drawBmsTab() {
   tft.fillRect(0, 24, 320, 184, TFT_BLACK);
-  drawBtn(6,   28, 104, 26, TFT_BLUE,   "QUET BLE", 1);
-  drawBtn(116, 28, 92,  26, TFT_PURPLE, jk32sMode ? "MOD: 32S" : "MOD: 24S", 1);
-  drawBtn(214, 28, 100, 26, jkConnected ? TFT_DARKGREEN : TFT_DARKGREY, jkConnected ? "DA KET NOI" : "CHUA NOI", 1);
+  drawBtn(4,   28, 86,  26, TFT_BLUE,   "QUET BLE", 1);
+  char swLbl[24];
+  if (savedBmsCount > 0 && activeBmsIdx >= 0 && activeBmsIdx < savedBmsCount) {
+    snprintf(swLbl, sizeof(swLbl), "PIN %d/%d", activeBmsIdx + 1, savedBmsCount);
+  } else {
+    snprintf(swLbl, sizeof(swLbl), "DOI BMS (%d)", savedBmsCount);
+  }
+  drawBtn(94,  28, 128, 26, jkConnected ? TFT_DARKGREEN : 0x79E0, swLbl, 1);
+  drawBtn(226, 28, 90,  26, TFT_PURPLE, jk32sMode ? "MOD:32S" : "MOD:24S", 1);
   drawBmsDynamic();
 }
 
@@ -1060,11 +1131,21 @@ void handleTouch() {
   }
   else if (currentTab == TAB_BMS) {
     if (y >= 28 && y <= 54) {
-      if (x <= 110) {
-        drawBtn(6, 28, 104, 26, TFT_ORANGE, "DANG QUET...", 1);
+      if (x <= 90) {
+        drawBtn(4, 28, 86, 26, TFT_ORANGE, "DANG QUET...", 1);
         jkNeedScan = true;
-      } else if (x <= 208) {
+      } else if (x <= 222) {
+        if (savedBmsCount > 0) {
+          int nextIdx = (activeBmsIdx + 1) % savedBmsCount;
+          drawBtn(94, 28, 128, 26, TFT_ORANGE, "DANG KET NOI...", 1);
+          reqSwitchBms = nextIdx;
+        }
+      } else {
         jk32sMode = !jk32sMode;
+        if (activeBmsIdx >= 0 && activeBmsIdx < savedBmsCount) {
+          savedBms[activeBmsIdx].is32s = jk32sMode;
+          persistSavedBms();
+        }
         saveSettings();
         drawBmsTab();
       }
@@ -1162,7 +1243,8 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
       <strong>JK BMS Bluetooth (<span id="bmsSt">Chưa nối</span>)</strong>
       <button id="btnScanBle" style="padding:6px 10px;font-size:12px" onclick="scanBms()">Quét tìm BLE</button>
     </div>
-    <div class="row"><input id="inMac" type="text" placeholder="Hoặc nhập tay MAC (vd: C8:47:8C:12:34:56)"><button style="white-space:nowrap;background:#0284c7" onclick="connectManualMac()">Nối MAC</button></div>
+    <div id="savedBmsBox" style="margin-top:8px"></div>
+    <div class="row"><input id="inBmsName" type="text" placeholder="Tên pin (vd: Pin 1)" style="flex:1"><input id="inMac" type="text" placeholder="MAC (C8:47:8C:...)" style="flex:1.4"><button style="white-space:nowrap;background:#0284c7" onclick="connectManualMac()">Lưu &amp; Nối</button></div>
     <div id="bleListBox" style="margin-top:8px"></div>
     <div class="grid" style="margin-top:8px">
       <div><div class="lbl">PIN (SOC / ÁP / DÒNG)</div><div class="val" style="color:#38bdf8" id="bmsMain">--%</div></div>
@@ -1293,15 +1375,48 @@ async function scanBms(){
 }
 function connectManualMac(){
   let m = inMac.value.trim().toUpperCase();
+  let nm = inBmsName.value.trim() || ('Pin_' + m.slice(-5));
   if(m.length < 17) return alert('Nhập đúng định dạng MAC 17 ký tự, ví dụ: C8:47:8C:12:34:56');
-  connectBle(m, 0, encodeURIComponent('JK_Manual'));
+  connectBle(m, 0, encodeURIComponent(nm));
+}
+async function loadSavedBms(){
+  try{
+    let r = await (await fetch('/api/bms_saved')).json();
+    if(!r.items || !r.items.length){
+      savedBmsBox.innerHTML = '<div class="lbl">Chưa lưu BMS nào — hãy Quét tìm BLE hoặc nhập MAC bên dưới.</div>';
+      return;
+    }
+    let h = '<div class="lbl">Chọn từng BMS đã lưu để kết nối:</div>';
+    r.items.forEach((b, idx) => {
+      let active = (idx === r.active && r.connected);
+      h += `<div style="display:flex;justify-content:space-between;align-items:center;background:#0f172a;padding:7px 9px;border-radius:8px;margin-top:5px;font-size:12px;border:1px solid ${active?'#10b981':'#334155'}">
+        <div><b>${b.name}</b> <span style="color:#94a3b8">(${b.is32s?'32S':'24S'})</span><br><span style="color:#9ca3af">${b.mac}</span></div>
+        <div style="display:flex;gap:6px">
+          <button style="padding:6px 10px;font-size:12px;background:${active?'#059669':'#2563eb'}" onclick="selectSavedBms(${idx})">${active?'Đang nối':'Kết nối'}</button>
+          <button style="padding:6px 9px;font-size:12px;background:#dc2626" onclick="delSavedBms(${idx})">×</button>
+        </div>
+      </div>`;
+    });
+    savedBmsBox.innerHTML = h;
+  }catch(e){}
+}
+async function selectSavedBms(idx){
+  bleListBox.innerHTML = '<div class="lbl" style="color:#fbbf24">Đang chuyển kết nối sang BMS #' + (idx+1) + '...</div>';
+  let res = await (await fetch('/api/bms_select?idx=' + idx)).text();
+  bleListBox.innerHTML = '<div class="lbl" style="color:' + (res==='OK'?'#34d399':'#f87171') + '">' + (res==='OK'?'Đã chuyển kết nối thành công!':res) + '</div>';
+  loadSavedBms(); poll();
+}
+async function delSavedBms(idx){
+  if(!confirm('Xóa BMS này khỏi danh sách đã lưu?')) return;
+  await fetch('/api/bms_del?idx=' + idx);
+  loadSavedBms();
 }
 async function connectBle(mac, type, name){
   bleListBox.innerHTML = '<div class="lbl" style="color:#fbbf24">Đang kết nối tới ' + mac + '...</div>';
   let res = await (await fetch(`/api/ble_connect?mac=${encodeURIComponent(mac)}&type=${type}&name=${name}`)).text();
   if(res === 'OK'){
     bleListBox.innerHTML = '<div class="lbl" style="color:#34d399">Đã kết nối thành công & lưu MAC vào Flash!</div>';
-    poll();
+    loadSavedBms(); poll();
   } else {
     bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">' + res + '</div>';
   }
@@ -1326,7 +1441,7 @@ async function saveWifi(){
   await fetch('/api/wifi?s='+encodeURIComponent(wSsid.value)+'&p='+encodeURIComponent(wPass.value));
   alert('Đã lưu Wi-Fi! ESP32 đang khởi động lại...');
 }
-setInterval(poll, 1200); poll();
+setInterval(poll, 1200); poll(); loadSavedBms();
 </script>
 </body></html>
 )rawliteral";
@@ -1482,12 +1597,49 @@ void initWebServer() {
     server.send(200, "application/json", json);
   });
 
+  server.on("/api/bms_saved", []() {
+    String j = "{\"active\":" + String(activeBmsIdx) + ",\"connected\":" + String(jkConnected ? "true" : "false") + ",\"items\":[";
+    for (int i = 0; i < savedBmsCount; i++) {
+      if (i > 0) j += ",";
+      String sn = String(savedBms[i].name); sn.replace("\"", "");
+      j += "{\"name\":\"" + sn + "\",\"mac\":\"" + String(savedBms[i].mac) +
+           "\",\"type\":" + String(savedBms[i].addrType) +
+           ",\"is32s\":" + String(savedBms[i].is32s ? "true" : "false") + "}";
+    }
+    j += "]}";
+    server.send(200, "application/json", j);
+  });
+
+  server.on("/api/bms_select", []() {
+    int idx = server.hasArg("idx") ? server.arg("idx").toInt() : -1;
+    if (idx < 0 || idx >= savedBmsCount) { server.send(400, "text/plain", "FAIL: Sai vi tri BMS"); return; }
+    activeBmsIdx = idx;
+    jkMac        = String(savedBms[idx].mac);
+    jkAddrType   = savedBms[idx].addrType;
+    jkName       = String(savedBms[idx].name);
+    jk32sMode    = savedBms[idx].is32s;
+    saveJkMac();
+    persistSavedBms();
+    bool ok = connectJkBmsByMac(jkMac, jkAddrType);
+    drawHeaderAndTabs();
+    if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
+    server.send(200, "text/plain", ok ? "OK" : ("FAIL: " + jkLastErr));
+  });
+
+  server.on("/api/bms_del", []() {
+    int idx = server.hasArg("idx") ? server.arg("idx").toInt() : -1;
+    deleteSavedBms(idx);
+    if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
+    server.send(200, "text/plain", "OK");
+  });
+
   server.on("/api/ble_connect", []() {
     if (!server.hasArg("mac")) { server.send(400, "text/plain", "FAIL"); return; }
     jkMac      = server.arg("mac");
     jkAddrType = server.hasArg("type") ? (uint8_t)server.arg("type").toInt() : 0;
     jkName     = server.hasArg("name") ? server.arg("name") : jkMac;
     saveJkMac();
+    upsertSavedBms(jkName, jkMac, jkAddrType, jk32sMode);
     bool ok = connectJkBmsByMac(jkMac, jkAddrType);
     drawHeaderAndTabs();
     if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
@@ -1680,6 +1832,22 @@ void loop() {
   if (bleScanReqWeb) {
     bleScanReqWeb = false;
     scanBleDevicesToList();
+  }
+
+  // Chuyển kết nối sang BMS đã lưu khi bấm nút DOI BMS trên màn 2.8"
+  if (reqSwitchBms >= 0 && reqSwitchBms < savedBmsCount) {
+    int idx = reqSwitchBms;
+    reqSwitchBms = -1;
+    activeBmsIdx = idx;
+    jkMac        = String(savedBms[idx].mac);
+    jkAddrType   = savedBms[idx].addrType;
+    jkName       = String(savedBms[idx].name);
+    jk32sMode    = savedBms[idx].is32s;
+    saveJkMac();
+    persistSavedBms();
+    connectJkBmsByMac(jkMac, jkAddrType);
+    drawHeaderAndTabs();
+    if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
   }
 
   // Thực hiện quét BLE khi người dùng bấm nút QUET BLE
