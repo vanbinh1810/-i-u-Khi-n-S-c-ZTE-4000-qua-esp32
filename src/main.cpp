@@ -24,6 +24,8 @@
 #include "driver/twai.h"
 #include <WiFiClientSecure.h>
 #include <HTTPUpdate.h>
+#include <Update.h>
+#include "esp_ota_ops.h"
 #include <PubSubClient.h>
 
 // ================= CẤU HÌNH MQTT CLOUD (ĐIỀU KHIỂN TỪ XA QUA 4G) =================
@@ -40,7 +42,7 @@ uint32_t lastMqttPub   = 0;
 
 
 // ================= CẤU HÌNH UPDATE ONLINE (OTA TỪ GITHUB) =================
-#define FW_VERSION "v2.6"
+#define FW_VERSION "v2.7"
 #ifdef ST7789_DRIVER
   const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/st7789/firmware.bin";
 #else
@@ -433,6 +435,7 @@ void jkNotifyCallback(NimBLERemoteCharacteristic* pChr, uint8_t* pData, size_t l
 
 bool connectJkBmsByMac(const String& mac, uint8_t addrType) {
   jkLastErr = "";
+  if (mqttClient.connected()) mqttClient.disconnect();
   if (mac.length() < 11) { jkLastErr = "MAC khong hop le"; return false; }
   if (jkClient && jkClient->isConnected()) {
     jkClient->disconnect();
@@ -503,6 +506,7 @@ bool connectJkBmsByMac(const String& mac, uint8_t addrType) {
 
 void scanBleDevicesToList() {
   bleScanRunning = true;
+  if (mqttClient.connected()) mqttClient.disconnect();
   if (jkClient && jkClient->isConnected()) {
     jkClient->disconnect();
     jkConnected = false;
@@ -1297,9 +1301,14 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
     <div class="row"><button style="width:100%;background:#059669" onclick="saveWifi()">LƯU WI-FI & KHỞI ĐỘNG LẠI</button></div>
   </div>
   <div class="card">
-    <div class="lbl">Cập nhật Firmware Online (OTA qua Wi-Fi — Hiện tại: <b id="fwVer">v2.2</b>)</div>
+    <div class="lbl">Cập nhật OTA — Bản <b id="fwVer">v2.7</b> · RAM trống: <b id="ramKb">--</b> KB · Phân vùng OTA: <b id="otaSt">--</b></div>
     <div class="row"><input id="otaIn" type="text" placeholder="Link firmware.bin"></div>
     <div class="row"><button style="width:100%;background:#d97706" onclick="startOta()">☁️ CẬP NHẬT ONLINE TỪ GITHUB</button></div>
+    <div class="lbl" style="margin-top:10px">Hoặc nạp trực tiếp file firmware.bin từ máy (không cần HTTPS):</div>
+    <form method="POST" action="/api/upload_ota" enctype="multipart/form-data" class="row">
+      <input type="file" name="update" accept=".bin" required>
+      <button type="submit" style="white-space:nowrap;background:#7c3aed">Nạp .bin</button>
+    </form>
   </div>
 <script>
 let charging = false, firstLoad = true;
@@ -1335,6 +1344,8 @@ async function poll(){
       fwVer.innerText = d.ver;
       inMkey.value = d.mKey;
     }
+    ramKb.innerText = d.ram;
+    otaSt.innerText = d.otaOk ? 'OK' : 'CHUA CO (Nap USB 1 lan)';
     let txt = await (await fetch('/api/canlog')).text();
     if(txt.trim()) canLog.innerText = txt;
   }catch(err){}
@@ -1472,7 +1483,7 @@ String buildStatusJson() {
     fanCurrentPct, fanAutoMode ? "true" : "false", fanManualPct,
     canBaudIdx, canBaudLabels[canBaudIdx],
     jkConnected ? "true" : "false", jkSoc, jkPackV, jkPackI, jkDeltaMv, jkMosTemp,
-    sleepPresetIdx, FW_VERSION, DEFAULT_OTA_URL, mqttKey.c_str(), mqttOnline ? "true" : "false"
+    sleepPresetIdx, FW_VERSION, DEFAULT_OTA_URL, mqttKey.c_str(), mqttOnline ? "true" : "false", (unsigned)(ESP.getFreeHeap() / 1024), (esp_ota_get_next_update_partition(NULL) != NULL) ? "true" : "false"
   );
   return String(head) + cellsJson + "}";
 }
@@ -1556,13 +1567,16 @@ void handleMqttLoop() {
 }
 
 void initWebServer() {
-  WiFi.mode(WIFI_AP_STA);
   if (wifiSsid.length() > 0) {
+    WiFi.mode(WIFI_STA);
     WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 7000) delay(250);
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) delay(250);
   }
-  if (WiFi.status() != WL_CONNECTED) WiFi.softAP(AP_SSID, AP_PASS);
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+  }
 
   server.on("/", []() { server.send_P(200, "text/html", WEB_HTML); });
 
@@ -1683,7 +1697,29 @@ void initWebServer() {
     server.send(200, "text/plain", "OK");
   });
 
+  server.on("/api/upload_ota", HTTP_POST, []() {
+    bool ok = !Update.hasError();
+    server.send(200, "text/plain", ok ? "OK! Dang khoi dong lai ESP32..." : "LOI NAP FILE .BIN!");
+    if (ok) { delay(500); ESP.restart(); }
+  }, []() {
+    HTTPUpload& upload = server.upload();
+    if (upload.status == UPLOAD_FILE_START) {
+      if (isCharging) stopCharging(false);
+      if (mqttClient.connected()) mqttClient.disconnect();
+      if (jkClient && jkClient->isConnected()) jkClient->disconnect();
+      Update.begin(UPDATE_SIZE_UNKNOWN);
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+      Update.write(upload.buf, upload.currentSize);
+    } else if (upload.status == UPLOAD_FILE_END) {
+      Update.end(true);
+    }
+  });
+
   server.on("/api/ota", []() {
+    if (esp_ota_get_next_update_partition(NULL) == NULL) {
+      server.send(200, "text/plain", "Loi: Mach dang dung phan vung cu (huge_app). Can nap qua Chrome USB 1 lan voi min_spiffs.csv!");
+      return;
+    }
     if (WiFi.status() != WL_CONNECTED) {
       server.send(200, "text/plain", "Loi: Hay ket noi ESP32 vao Wi-Fi nha co Internet truoc!");
       return;
@@ -1724,35 +1760,56 @@ void initWebServer() {
 void performOnlineOta(const String& url) {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  // Tắt sạc an toàn trước khi cập nhật
   if (isCharging) stopCharging(false);
   else sendZtePowerState(false);
 
-  // Giải phóng RAM Bluetooth BLE để đủ bộ nhớ cho kết nối HTTPS GitHub
+  // Kiểm tra xem mạch đã có phân vùng OTA (min_spiffs.csv) chưa
+  if (esp_ota_get_next_update_partition(NULL) == NULL) {
+    setScreenPower(true);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.drawString("CHUA CO PHAN VUNG OTA!", 160, 95, 2);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("Nap qua USB Chrome 1 lan (min_spiffs)", 160, 125, 1);
+    delay(4000);
+    renderCurrentTab();
+    return;
+  }
+
+  // Giải phóng tối đa RAM trước khi mở HTTPS SSL tới GitHub
+  if (mqttClient.connected()) mqttClient.disconnect();
+  server.stop();
   if (jkClient && jkClient->isConnected()) jkClient->disconnect();
   NimBLEDevice::deinit(true);
-  delay(200);
+  delay(250);
 
   setScreenPower(true);
   tft.fillScreen(TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_YELLOW, TFT_BLACK);
-  tft.drawString("DANG CAP NHAT ONLINE...", 160, 100, 2);
+  tft.drawString("DANG TAI FIRMWARE OTA...", 160, 95, 2);
+  char ramBuf[36];
+  snprintf(ramBuf, sizeof(ramBuf), "RAM trong: %u KB", (unsigned)(ESP.getFreeHeap() / 1024));
+  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.drawString(ramBuf, 160, 125, 1);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("Khong tat nguon ESP32!", 160, 130, 1);
+  tft.drawString("Khong tat nguon ESP32!", 160, 145, 1);
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setTimeout(15000);
+  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(true);
 
   t_httpUpdate_return ret = httpUpdate.update(client, url);
   if (ret != HTTP_UPDATE_OK) {
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(TFT_RED, TFT_BLACK);
-    tft.drawString("CAP NHAT THAT BAI!", 160, 100, 2);
+    tft.drawString("CAP NHAT THAT BAI!", 160, 95, 2);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString(httpUpdate.getLastErrorString().c_str(), 160, 130, 1);
-    delay(3000);
+    tft.drawString(httpUpdate.getLastErrorString().c_str(), 160, 125, 1);
+    delay(4000);
     ESP.restart();
   }
 }
