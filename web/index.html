@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.1) - ESP32 2.8" CYD</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 24px 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .box {
+      max-width: 560px;
+      width: 100%;
+      background: #1e293b;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+    }
+    h1 { margin: 0 0 8px; font-size: 22px; color: #38bdf8; }
+    p { color: #cbd5e1; line-height: 1.5; font-size: 14px; }
+    .opts { display: flex; flex-direction: column; gap: 10px; margin: 18px 0; }
+    label.opt {
+      display: flex; align-items: center; gap: 10px;
+      background: #0f172a; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid #334155; cursor: pointer;
+    }
+    label.opt:hover { border-color: #38bdf8; }
+    .flash-wrap { text-align: center; margin: 22px 0; }
+    esp-web-install-button button {
+      background: #2563eb; color: #fff; border: none;
+      padding: 14px 28px; border-radius: 10px; font-size: 16px;
+      font-weight: 600; cursor: pointer;
+    }
+    esp-web-install-button button:hover { background: #1d4ed8; }
+    .note {
+      background: #0f172a; border-left: 4px solid #10b981;
+      padding: 12px 14px; border-radius: 8px; font-size: 13px; color: #cbd5e1;
+    }
+    code { background: #334155; padding: 2px 6px; border-radius: 4px; color: #fde047; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.1)</h1>
+    <p>Dành cho màn hình <strong>ESP32 2.8 inch (ESP32-2432S028R / CYD)</strong>. Cắm cáp USB vào máy tính, dùng trình duyệt <strong>Google Chrome</strong> hoặc <strong>Microsoft Edge</strong> để nạp trực tiếp không cần cài Arduino IDE.</p>
+
+    <div class="opts">
+      <label class="opt">
+        <input type="radio" name="ver" value="manifest_ili9341.json" checked />
+        <div>
+          <strong>Bản CYD 1 cổng Micro-USB (ILI9341)</strong><br />
+          <small style="color:#94a3b8">Phổ biến nhất — chọn bản này trước</small>
+        </div>
+      </label>
+      <label class="opt">
+        <input type="radio" name="ver" value="manifest_st7789.json" />
+        <div>
+          <strong>Bản CYD 2 cổng USB-C (ST7789)</strong><br />
+          <small style="color:#94a3b8">Chọn nếu nạp bản trên bị trắng màn hình hoặc ngược màu</small>
+        </div>
+      </label>
+    </div>
+
+    <div class="flash-wrap">
+      <esp-web-install-button id="flashBtn" manifest="manifest_ili9341.json">
+        <button slot="activate">⚡ NẠP FIRMWARE QUA CHROME</button>
+      </esp-web-install-button>
+    </div>
+
+    <div class="note">
+      <strong>Sơ đồ chân nhanh:</strong><br />
+      • Cổng <code>CN1</code> → SN65HVD230: <code>3V3→VCC</code>, <code>GND→GND</code>, <code>IO22→CTX</code>, <code>IO27→CRX</code><br />
+      • Quạt PWM 25 kHz: <code>GPIO 26</code> (cổng P4)<br />
+      • Sau khi nạp xong, kết nối Wi-Fi <code>ZXD4000_Charger</code> (mật khẩu <code>12345678</code>), mở <code>http://192.168.4.1</code> để nhập Wi-Fi nhà bạn và điều khiển từ xa.
+    </div>
+  </div>
+
+  <script>
+    const btn = document.getElementById('flashBtn');
+    document.querySelectorAll('input[name="ver"]').forEach(el => {
+      el.addEventListener('change', () => { btn.manifest = el.value; });
+    });
+  </script>
+</body>
+</html>
