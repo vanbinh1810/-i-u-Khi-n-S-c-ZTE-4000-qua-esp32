@@ -586,6 +586,8 @@ bool waitRawTouch(int &rawX, int &rawY, uint32_t timeoutMs = 15000) {
   return false;
 }
 
+void renderCurrentTab();
+
 void runTouchCalibration() {
   setScreenPower(true);
   tft.fillScreen(TFT_BLACK);
