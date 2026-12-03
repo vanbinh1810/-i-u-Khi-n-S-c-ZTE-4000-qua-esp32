@@ -40,7 +40,7 @@ uint32_t lastMqttPub   = 0;
 
 
 // ================= CẤU HÌNH UPDATE ONLINE (OTA TỪ GITHUB) =================
-#define FW_VERSION "v2.4"
+#define FW_VERSION "v2.5"
 #ifdef ST7789_DRIVER
   const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/st7789/firmware.bin";
 #else
@@ -163,6 +163,8 @@ struct BleDevInfo {
 };
 BleDevInfo bleList[MAX_BLE_LIST];
 int        bleListCount = 0;
+bool       bleScanRunning = false;
+bool       bleScanReqWeb  = false;
 
 
 uint8_t  jkBuf[340];
@@ -436,16 +438,22 @@ bool connectJkBmsByMac(const String& mac, uint8_t addrType) {
 
 
 void scanBleDevicesToList() {
+  bleScanRunning = true;
   if (jkClient && jkClient->isConnected()) {
     jkClient->disconnect();
     jkConnected = false;
+    delay(150);
   }
   bleListCount = 0;
   NimBLEScan* pScan = NimBLEDevice::getScan();
+  pScan->stop();
+  pScan->clearResults();
   pScan->setActiveScan(true);
-  pScan->setInterval(100);
-  pScan->setWindow(80);
-  NimBLEScanResults results = pScan->start(4, false);
+  // Thông số thân thiện khi chạy song song Wi-Fi + BLE trên cùng 1 ăng-ten 2.4GHz
+  pScan->setInterval(160);
+  pScan->setWindow(50);
+  pScan->setDuplicateFilter(true);
+  NimBLEScanResults results = pScan->start(5, false);
 
   for (int i = 0; i < results.getCount() && bleListCount < MAX_BLE_LIST; i++) {
     NimBLEAdvertisedDevice dev = results.getDevice(i);
@@ -469,6 +477,7 @@ void scanBleDevicesToList() {
     bleListCount++;
   }
   pScan->clearResults();
+  bleScanRunning = false;
 }
 
 bool scanAndConnectJkBms() {
@@ -478,9 +487,9 @@ bool scanAndConnectJkBms() {
   }
   NimBLEScan* pScan = NimBLEDevice::getScan();
   pScan->setActiveScan(true);
-  pScan->setInterval(100);
-  pScan->setWindow(80);
-  NimBLEScanResults results = pScan->start(4, false);
+  pScan->setInterval(160);
+  pScan->setWindow(50);
+  NimBLEScanResults results = pScan->start(5, false);
 
   for (int i = 0; i < results.getCount(); i++) {
     NimBLEAdvertisedDevice dev = results.getDevice(i);
@@ -1153,6 +1162,7 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
       <strong>JK BMS Bluetooth (<span id="bmsSt">Chưa nối</span>)</strong>
       <button id="btnScanBle" style="padding:6px 10px;font-size:12px" onclick="scanBms()">Quét tìm BLE</button>
     </div>
+    <div class="row"><input id="inMac" type="text" placeholder="Hoặc nhập tay MAC (vd: C8:47:8C:12:34:56)"><button style="white-space:nowrap;background:#0284c7" onclick="connectManualMac()">Nối MAC</button></div>
     <div id="bleListBox" style="margin-top:8px"></div>
     <div class="grid" style="margin-top:8px">
       <div><div class="lbl">PIN (SOC / ÁP / DÒNG)</div><div class="val" style="color:#38bdf8" id="bmsMain">--%</div></div>
@@ -1252,25 +1262,39 @@ async function toggleScr(){ await fetch('/api/screen'); }
 async function scanBms(){
   btnScanBle.disabled = true;
   btnScanBle.innerText = 'Đang quét...';
-  bleListBox.innerHTML = '<div class="lbl">Đang quét thiết bị Bluetooth xung quanh (~4 giây)...</div>';
+  bleListBox.innerHTML = '<div class="lbl">Đang quét Bluetooth 5 giây (không bị ngắt Wi-Fi)...</div>';
   try{
-    let list = await (await fetch('/api/ble_scan')).json();
-    if(!list.length){
-      bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Không tìm thấy thiết bị BLE nào. Hãy tắt app JK BMS trên điện thoại rồi thử lại!</div>';
-    } else {
-      let h = '';
-      list.forEach(d => {
-        let tag = d.jk ? '<span style="color:#34d399;font-weight:bold">[JK BMS] </span>' : '';
-        h += `<div style="display:flex;justify-content:space-between;align-items:center;background:#0f172a;padding:8px 10px;border-radius:8px;margin-top:6px;font-size:12px">
-          <div>${tag}<b>${d.name}</b><br><span style="color:#9ca3af">${d.mac} · ${d.rssi} dBm</span></div>
-          <button style="padding:6px 10px;font-size:12px;background:#10b981" onclick="connectBle('${d.mac}',${d.type},'${encodeURIComponent(d.name)}')">Kết nối</button>
-        </div>`;
-      });
-      bleListBox.innerHTML = h;
-    }
-  }catch(e){ bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Lỗi quét BLE!</div>'; }
-  btnScanBle.disabled = false;
-  btnScanBle.innerText = 'Quét tìm BLE';
+    await fetch('/api/ble_scan');
+    setTimeout(async () => {
+      try{
+        let r = await (await fetch('/api/ble_list')).json();
+        if(!r.list || !r.list.length){
+          bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Chưa thấy thiết bị BLE nào. Hãy tắt hẳn app JK trên điện thoại hoặc nhập tay địa chỉ MAC ở ô trên!</div>';
+        } else {
+          let h = '';
+          r.list.forEach(d => {
+            let tag = d.jk ? '<span style="color:#34d399;font-weight:bold">[JK BMS] </span>' : '';
+            h += `<div style="display:flex;justify-content:space-between;align-items:center;background:#0f172a;padding:8px 10px;border-radius:8px;margin-top:6px;font-size:12px">
+              <div>${tag}<b>${d.name}</b><br><span style="color:#9ca3af">${d.mac} · ${d.rssi} dBm</span></div>
+              <button style="padding:6px 10px;font-size:12px;background:#10b981" onclick="connectBle('${d.mac}',${d.type},'${encodeURIComponent(d.name)}')">Kết nối</button>
+            </div>`;
+          });
+          bleListBox.innerHTML = h;
+        }
+      }catch(e){ bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Lỗi tải danh sách BLE!</div>'; }
+      btnScanBle.disabled = false;
+      btnScanBle.innerText = 'Quét tìm BLE';
+    }, 6200);
+  }catch(e){
+    bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Lỗi gửi lệnh quét!</div>';
+    btnScanBle.disabled = false;
+    btnScanBle.innerText = 'Quét tìm BLE';
+  }
+}
+function connectManualMac(){
+  let m = inMac.value.trim().toUpperCase();
+  if(m.length < 17) return alert('Nhập đúng định dạng MAC 17 ký tự, ví dụ: C8:47:8C:12:34:56');
+  connectBle(m, 0, encodeURIComponent('JK_Manual'));
 }
 async function connectBle(mac, type, name){
   bleListBox.innerHTML = '<div class="lbl" style="color:#fbbf24">Đang kết nối tới ' + mac + '...</div>';
@@ -1438,8 +1462,12 @@ void initWebServer() {
   });
 
   server.on("/api/ble_scan", []() {
-    scanBleDevicesToList();
-    String json = "[";
+    bleScanReqWeb = true;
+    server.send(200, "text/plain", "STARTED");
+  });
+
+  server.on("/api/ble_list", []() {
+    String json = "{\"running\":" + String(bleScanRunning ? "true" : "false") + ",\"list\":[";
     for (int i = 0; i < bleListCount; i++) {
       if (i > 0) json += ",";
       String safeName = bleList[i].name;
@@ -1450,7 +1478,7 @@ void initWebServer() {
               ",\"rssi\":" + String(bleList[i].rssi) +
               ",\"jk\":" + String(bleList[i].isJk ? "true" : "false") + "}";
     }
-    json += "]";
+    json += "]}";
     server.send(200, "application/json", json);
   });
 
@@ -1646,6 +1674,12 @@ void loop() {
       drawHeaderAndTabs();
       if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
     }
+  }
+
+  // Thực hiện quét danh sách BLE từ Web UI (chạy trong loop, không làm treo HTTP)
+  if (bleScanReqWeb) {
+    bleScanReqWeb = false;
+    scanBleDevicesToList();
   }
 
   // Thực hiện quét BLE khi người dùng bấm nút QUET BLE
