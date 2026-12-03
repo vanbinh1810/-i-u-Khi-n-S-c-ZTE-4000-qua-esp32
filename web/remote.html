@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Điều khiển từ xa 4G — ZTE ZXD4000 & JK BMS</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:14px;max-width:520px;margin:auto}
+  .card{background:#1e293b;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .cells{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;font-size:12px}
+  .cell{background:#0f172a;padding:6px;border-radius:6px;text-align:center}
+  .val{font-size:21px;font-weight:700;color:#34d399}
+  .lbl{font-size:12px;color:#94a3b8}
+  button{padding:10px 12px;border:none;border-radius:8px;font-weight:600;cursor:pointer;color:#fff;background:#2563eb}
+  .btn-on{background:#10b981;width:100%;font-size:16px}
+  .btn-off{background:#ef4444;width:100%;font-size:16px}
+  input{width:100%;padding:9px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff;box-sizing:border-box}
+  .row{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .badge{font-size:12px;padding:3px 8px;border-radius:999px;background:#334155}
+</style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <h3 style="margin:0;color:#38bdf8">ZXD4000 Remote 4G</h3>
+    <span id="connBadge" class="badge">Đang kết nối...</span>
+  </div>
+
+  <div class="card">
+    <div class="lbl">Mã thiết bị (khớp với mục MQTT trên ESP32)</div>
+    <div class="row">
+      <input id="devKey" type="text" value="zxd4000_vanbinh1810">
+      <button style="white-space:nowrap" onclick="connectMqtt()">Kết nối</button>
+    </div>
+  </div>
+
+  <div class="card grid">
+    <div><div class="lbl">NGUỒN ZXD4000</div><div class="val" id="v">-- V · -- A</div></div>
+    <div><div class="lbl">CÔNG SUẤT / NHIỆT</div><div class="val" style="color:#fbbf24" id="w">-- W · --°C</div></div>
+    <div><div class="lbl">PHIÊN SẠC HIỆN TẠI</div><div id="e">0.00 Ah / 0 Wh</div></div>
+    <div><div class="lbl">TỔNG CHU KỲ</div><div id="c">0 chu kỳ</div></div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>Pin JK BMS (<span id="bmsSt">Chờ dữ liệu</span>)</strong>
+      <button style="padding:6px 10px;font-size:12px" onclick="sendCmd('ble_scan')">Quét lại BLE</button>
+    </div>
+    <div class="grid" style="margin-top:8px">
+      <div><div class="lbl">SOC / ÁP PIN / DÒNG PIN</div><div class="val" style="color:#38bdf8" id="bmsMain">--%</div></div>
+      <div><div class="lbl">LỆCH ÁP / MOS TEMP</div><div class="val" style="color:#a78bfa" id="bmsSub">-- mV</div></div>
+    </div>
+    <div class="cells" id="cellGrid"></div>
+  </div>
+
+  <div class="card">
+    <button id="pwrBtn" class="btn-on" onclick="toggleCharge()">BẬT SẠC TỪ XA</button>
+    <div id="st" style="text-align:center;margin-top:6px;font-size:13px;color:#fbbf24">Chờ phản hồi từ ESP32...</div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">Chỉnh điện áp (42–58.5V), dòng (5–75A) & quạt</div>
+    <div class="row">
+      <input id="inV" type="number" step="0.1" min="42" max="58.5" value="54.6">
+      <input id="inI" type="number" step="0.5" min="5" max="75" value="15">
+      <input id="inCut" type="number" step="0.5" min="0.5" max="10" value="1.5" title="Dòng cắt">
+    </div>
+    <div class="row">
+      <label style="flex:1"><input type="checkbox" id="chkCut" checked style="width:auto"> Tự ngắt đầy</label>
+      <label style="flex:1"><input type="checkbox" id="chkFan" checked style="width:auto"> Quạt Auto</label>
+    </div>
+    <div class="row">
+      <span class="lbl">Quạt tay: <b id="fLbl">50%</b></span>
+      <input id="inFan" type="range" min="0" max="100" value="50" oninput="fLbl.innerText=this.value+'%'" style="flex:1">
+    </div>
+    <div class="row"><button style="width:100%" onclick="applyCfg()">GỬI CÀI ĐẶT TỪ XA</button></div>
+    <div class="row">
+      <button style="flex:1;background:#475569" onclick="preset(54.6,15)">13S (54.6V)</button>
+      <button style="flex:1;background:#475569" onclick="preset(58.5,15)">14S (58.5V)</button>
+      <button style="flex:1;background:#475569" onclick="preset(58.4,20)">16S LFP</button>
+    </div>
+    <div class="row">
+      <button style="flex:1;background:#6366f1" onclick="sendCmd('screen=toggle')">Bật / Tắt màn 2.8"</button>
+      <button style="flex:1;background:#d97706" onclick="if(confirm('Cập nhật firmware mới từ GitHub cho ESP32?')) sendCmd('ota=1')">☁️ Update OTA</button>
+    </div>
+  </div>
+
+<script>
+let client = null, charging = false, firstLoad = true;
+const savedKey = localStorage.getItem('zxd_mkey');
+if (savedKey) devKey.value = savedKey;
+
+function connectMqtt(){
+  const key = devKey.value.trim();
+  if(!key) return alert('Nhập mã thiết bị!');
+  localStorage.setItem('zxd_mkey', key);
+  if(client) client.end(true);
+
+  connBadge.innerText = 'Đang kết nối...';
+  connBadge.style.background = '#d97706';
+
+  client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+    clientId: 'web_' + Math.random().toString(16).slice(2, 10),
+    clean: true,
+    reconnectPeriod: 3000
+  });
+
+  client.on('connect', () => {
+    connBadge.innerText = '● Online 4G';
+    connBadge.style.background = '#059669';
+    client.subscribe(`zxd4000/${key}/status`);
+  });
+
+  client.on('error', () => { connBadge.innerText = 'Lỗi MQTT'; connBadge.style.background = '#dc2626'; });
+
+  client.on('message', (topic, payload) => {
+    try{
+      const d = JSON.parse(payload.toString());
+      v.innerText = d.v.toFixed(1)+'V · '+d.i.toFixed(1)+'A';
+      w.innerText = Math.round(d.w)+'W · '+d.t.toFixed(1)+'°C';
+      e.innerText = d.ah.toFixed(2)+' Ah / '+Math.round(d.wh)+' Wh';
+      c.innerText = d.cyc+' chu kỳ ('+d.kwh.toFixed(2)+' kWh)';
+      charging = d.chg;
+      pwrBtn.className = charging ? 'btn-off' : 'btn-on';
+      pwrBtn.innerText = charging ? 'DỪNG SẠC TỪ XA' : 'BẬT SẠC TỪ XA';
+      st.innerText = (d.can ? 'CAN OK' : 'Mất CAN') + ' · ' + (d.full ? 'ĐÃ ĐẦY PIN!' : (charging ? 'Đang sạc...' : 'Đang tạm dừng')) + ' · FW ' + d.ver;
+      bmsSt.innerText = d.jk ? 'Đã kết nối' : 'Chưa nối';
+      if(d.jk){
+        bmsMain.innerText = d.soc+'% · '+d.bv.toFixed(2)+'V · '+d.bi.toFixed(1)+'A';
+        bmsSub.innerText = Math.round(d.dv)+'mV · '+d.bmt.toFixed(0)+'°C';
+        let minC = Math.min(...d.cells), maxC = Math.max(...d.cells), html = '';
+        d.cells.forEach((cv,idx)=>{
+          let col = cv===maxC ? '#f87171' : (cv===minC ? '#38bdf8' : '#f8fafc');
+          html += `<div class="cell" style="color:${col}">C${idx+1}<br><b>${cv.toFixed(3)}V</b></div>`;
+        });
+        cellGrid.innerHTML = html;
+      }
+      if(firstLoad){
+        firstLoad = false;
+        inV.value = d.setV; inI.value = d.setI; inCut.value = d.cutI;
+        inFan.value = d.fanMan; fLbl.innerText = d.fanMan+'%';
+        chkCut.checked = d.autoCut; chkFan.checked = d.fanAuto;
+      }
+    }catch(err){}
+  });
+}
+
+function sendCmd(cmd){
+  if(!client || !client.connected) return alert('Chưa kết nối MQTT!');
+  const key = devKey.value.trim();
+  client.publish(`zxd4000/${key}/cmd`, cmd);
+}
+function toggleCharge(){ sendCmd(charging ? 'power=0' : 'power=1'); }
+function applyCfg(){
+  sendCmd(`set=${inV.value},${inI.value},${inCut.value},${chkCut.checked?1:0},${chkFan.checked?1:0},${inFan.value}`);
+  alert('Đã gửi lệnh từ xa tới ESP32!');
+}
+function preset(vv,ii){ inV.value=vv; inI.value=ii; applyCfg(); }
+connectMqtt();
+</script>
+</body></html>

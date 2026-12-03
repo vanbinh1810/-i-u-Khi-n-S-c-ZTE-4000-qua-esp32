@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.1) - ESP32 2.8" CYD</title>
+  <title>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.3 — Hỗ trợ 4G MQTT & OTA) - ESP32 2.8" CYD</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
     body {
@@ -48,7 +48,7 @@
 </head>
 <body>
   <div class="box">
-    <h1>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.1)</h1>
+    <h1>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.3 — Hỗ trợ 4G MQTT & OTA)</h1>
     <p>Dành cho màn hình <strong>ESP32 2.8 inch (ESP32-2432S028R / CYD)</strong>. Cắm cáp USB vào máy tính, dùng trình duyệt <strong>Google Chrome</strong> hoặc <strong>Microsoft Edge</strong> để nạp trực tiếp không cần cài Arduino IDE.</p>
 
     <div class="opts">
@@ -74,7 +74,11 @@
       </esp-web-install-button>
     </div>
 
-    <div class="note">
+    
+    <div style="text-align:center;margin:14px 0">
+      <a href="remote.html" style="display:inline-block;background:#059669;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600;font-size:15px">🌐 MỞ TRANG ĐIỀU KHIỂN TỪ XA QUA 4G</a>
+    </div>
+<div class="note">
       <strong>Sơ đồ chân nhanh:</strong><br />
       • Cổng <code>CN1</code> → SN65HVD230: <code>3V3→VCC</code>, <code>GND→GND</code>, <code>IO22→CTX</code>, <code>IO27→CRX</code><br />
       • Quạt PWM 25 kHz: <code>GPIO 26</code> (cổng P4)<br />

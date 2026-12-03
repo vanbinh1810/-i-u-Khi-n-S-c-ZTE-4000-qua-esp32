@@ -22,6 +22,33 @@
 #include <Preferences.h>
 #include <NimBLEDevice.h>
 #include "driver/twai.h"
+#include <WiFiClientSecure.h>
+#include <HTTPUpdate.h>
+#include <PubSubClient.h>
+
+// ================= CẤU HÌNH MQTT CLOUD (ĐIỀU KHIỂN TỪ XA QUA 4G) =================
+WiFiClient   mqttNetClient;
+PubSubClient mqttClient(mqttNetClient);
+String mqttHost   = "broker.emqx.io";
+int    mqttPort   = 1883;
+String mqttKey    = "zxd4000_vanbinh1810"; // Mã bí mật thiết bị (đổi trong Web LAN)
+String mqttUser   = "";
+String mqttPass   = "";
+bool   mqttOnline = false;
+uint32_t lastMqttRetry = 0;
+uint32_t lastMqttPub   = 0;
+
+
+// ================= CẤU HÌNH UPDATE ONLINE (OTA TỪ GITHUB) =================
+#define FW_VERSION "v2.3"
+#ifdef ST7789_DRIVER
+  const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/st7789/firmware.bin";
+#else
+  const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/ili9341/firmware.bin";
+#endif
+bool   otaPending = false;
+String otaUrl     = "";
+
 
 // ================= WI-FI DỰ PHÒNG (AP) =================
 const char* AP_SSID = "ZXD4000_Charger";
@@ -125,6 +152,18 @@ bool    jk32sMode    = true;  // true = JK02_32S (đời mới v11+), false = JK
 bool    jkNeedScan   = false;
 bool    jkDataDirty  = false;
 
+#define MAX_BLE_LIST 12
+struct BleDevInfo {
+  String  name;
+  String  mac;
+  uint8_t addrType;
+  int     rssi;
+  bool    isJk;
+};
+BleDevInfo bleList[MAX_BLE_LIST];
+int        bleListCount = 0;
+
+
 uint8_t  jkBuf[340];
 uint16_t jkBufLen    = 0;
 uint32_t jkLastRxMs  = 0;
@@ -167,6 +206,11 @@ void loadSettingsAndHistory() {
   prefs.begin("zxd4000", false);
   wifiSsid      = prefs.getString("wSsid", "");
   wifiPass      = prefs.getString("wPass", "");
+  mqttHost      = prefs.getString("mHost", "broker.emqx.io");
+  mqttPort      = prefs.getInt("mPort", 1883);
+  mqttKey       = prefs.getString("mKey", "zxd4000_vanbinh1810");
+  mqttUser      = prefs.getString("mUser", "");
+  mqttPass      = prefs.getString("mPass", "");
   jkMac         = prefs.getString("jkMac", "");
   jkAddrType    = prefs.getUChar("jkType", 0);
   jk32sMode     = prefs.getBool("jk32s", true);
@@ -361,6 +405,43 @@ bool connectJkBmsByMac(const String& mac, uint8_t addrType) {
   jkConnected = true;
   jkLastRxMs  = millis();
   return true;
+}
+
+
+void scanBleDevicesToList() {
+  if (jkClient && jkClient->isConnected()) {
+    jkClient->disconnect();
+    jkConnected = false;
+  }
+  bleListCount = 0;
+  NimBLEScan* pScan = NimBLEDevice::getScan();
+  pScan->setActiveScan(true);
+  pScan->setInterval(100);
+  pScan->setWindow(80);
+  NimBLEScanResults results = pScan->start(4, false);
+
+  for (int i = 0; i < results.getCount() && bleListCount < MAX_BLE_LIST; i++) {
+    NimBLEAdvertisedDevice dev = results.getDevice(i);
+    String name = dev.getName().c_str();
+    String mac  = dev.getAddress().toString().c_str();
+    bool matchSvc  = dev.isAdvertisingService(NimBLEUUID((uint16_t)0xFFE0));
+    bool matchName = (name.startsWith("JK") || name.indexOf("JK-") >= 0 || name.indexOf("JK_") >= 0);
+    bool isJk = matchSvc || matchName;
+
+    // Ưu tiên đẩy thiết bị JK BMS lên đầu danh sách
+    int pos = bleListCount;
+    if (isJk) {
+      for (int k = bleListCount; k > 0; k--) bleList[k] = bleList[k - 1];
+      pos = 0;
+    }
+    bleList[pos].name     = (name.length() > 0) ? name : "(Khong ten)";
+    bleList[pos].mac      = mac;
+    bleList[pos].addrType = dev.getAddress().getType();
+    bleList[pos].rssi     = dev.getRSSI();
+    bleList[pos].isJk     = isJk;
+    bleListCount++;
+  }
+  pScan->clearResults();
 }
 
 bool scanAndConnectJkBms() {
@@ -1043,8 +1124,9 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center">
       <strong>JK BMS Bluetooth (<span id="bmsSt">Chưa nối</span>)</strong>
-      <button style="padding:6px 10px;font-size:12px" onclick="scanBms()">Quét BLE</button>
+      <button id="btnScanBle" style="padding:6px 10px;font-size:12px" onclick="scanBms()">Quét tìm BLE</button>
     </div>
+    <div id="bleListBox" style="margin-top:8px"></div>
     <div class="grid" style="margin-top:8px">
       <div><div class="lbl">PIN (SOC / ÁP / DÒNG)</div><div class="val" style="color:#38bdf8" id="bmsMain">--%</div></div>
       <div><div class="lbl">LỆCH ÁP / MOS TEMP</div><div class="val" style="color:#a78bfa" id="bmsSub">-- mV</div></div>
@@ -1086,9 +1168,19 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
     <pre id="canLog">Đang chờ tín hiệu CAN...</pre>
   </div>
   <div class="card">
+    <div class="lbl">Điều khiển từ xa qua 4G (MQTT Cloud)</div>
+    <div class="row"><input id="inMkey" type="text" placeholder="Mã bí mật thiết bị (vd: zxd4000_vanbinh1810)"></div>
+    <div class="row"><button style="width:100%;background:#0284c7" onclick="saveMqtt()">LƯU MÃ TỪ XA</button></div>
+  </div>
+  <div class="card">
     <div class="lbl">Cấu hình Wi-Fi nhà (tự lưu Flash)</div>
     <div class="row"><input id="wSsid" type="text" placeholder="Tên Wi-Fi"><input id="wPass" type="password" placeholder="Mật khẩu"></div>
     <div class="row"><button style="width:100%;background:#059669" onclick="saveWifi()">LƯU WI-FI & KHỞI ĐỘNG LẠI</button></div>
+  </div>
+  <div class="card">
+    <div class="lbl">Cập nhật Firmware Online (OTA qua Wi-Fi — Hiện tại: <b id="fwVer">v2.2</b>)</div>
+    <div class="row"><input id="otaIn" type="text" placeholder="Link firmware.bin"></div>
+    <div class="row"><button style="width:100%;background:#d97706" onclick="startOta()">☁️ CẬP NHẬT ONLINE TỪ GITHUB</button></div>
   </div>
 <script>
 let charging = false, firstLoad = true;
@@ -1120,6 +1212,9 @@ async function poll(){
       chkCut.checked = d.autoCut; chkFan.checked = d.fanAuto;
       inBaud.value = d.baud;
       inSlp.value = d.slp;
+      otaIn.value = d.otaUrl;
+      fwVer.innerText = d.ver;
+      inMkey.value = d.mKey;
     }
     let txt = await (await fetch('/api/canlog')).text();
     if(txt.trim()) canLog.innerText = txt;
@@ -1127,12 +1222,54 @@ async function poll(){
 }
 async function toggleCharge(){ await fetch('/api/power?on='+(charging?0:1)); poll(); }
 async function toggleScr(){ await fetch('/api/screen'); }
-async function scanBms(){ await fetch('/api/bms_scan'); alert('Đang quét Bluetooth JK BMS (~4 giây)...'); }
+async function scanBms(){
+  btnScanBle.disabled = true;
+  btnScanBle.innerText = 'Đang quét...';
+  bleListBox.innerHTML = '<div class="lbl">Đang quét thiết bị Bluetooth xung quanh (~4 giây)...</div>';
+  try{
+    let list = await (await fetch('/api/ble_scan')).json();
+    if(!list.length){
+      bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Không tìm thấy thiết bị BLE nào. Hãy tắt app JK BMS trên điện thoại rồi thử lại!</div>';
+    } else {
+      let h = '';
+      list.forEach(d => {
+        let tag = d.jk ? '<span style="color:#34d399;font-weight:bold">[JK BMS] </span>' : '';
+        h += `<div style="display:flex;justify-content:space-between;align-items:center;background:#0f172a;padding:8px 10px;border-radius:8px;margin-top:6px;font-size:12px">
+          <div>${tag}<b>${d.name}</b><br><span style="color:#9ca3af">${d.mac} · ${d.rssi} dBm</span></div>
+          <button style="padding:6px 10px;font-size:12px;background:#10b981" onclick="connectBle('${d.mac}',${d.type},'${encodeURIComponent(d.name)}')">Kết nối</button>
+        </div>`;
+      });
+      bleListBox.innerHTML = h;
+    }
+  }catch(e){ bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Lỗi quét BLE!</div>'; }
+  btnScanBle.disabled = false;
+  btnScanBle.innerText = 'Quét tìm BLE';
+}
+async function connectBle(mac, type, name){
+  bleListBox.innerHTML = '<div class="lbl" style="color:#fbbf24">Đang kết nối tới ' + mac + '...</div>';
+  let res = await (await fetch(`/api/ble_connect?mac=${encodeURIComponent(mac)}&type=${type}&name=${name}`)).text();
+  if(res === 'OK'){
+    bleListBox.innerHTML = '<div class="lbl" style="color:#34d399">Đã kết nối thành công & lưu MAC vào Flash!</div>';
+    poll();
+  } else {
+    bleListBox.innerHTML = '<div class="lbl" style="color:#f87171">Kết nối thất bại! Kiểm tra xem app JK BMS đã tắt chưa.</div>';
+  }
+}
 async function applyCfg(){
   let q = `v=${inV.value}&i=${inI.value}&cut=${inCut.value}&ac=${chkCut.checked?1:0}&fa=${chkFan.checked?1:0}&fp=${inFan.value}&b=${inBaud.value}&slp=${inSlp.value}`;
   await fetch('/api/set?'+q); alert('Đã lưu cài đặt!'); poll();
 }
 function preset(vv,ii){ inV.value=vv; inI.value=ii; applyCfg(); }
+async function startOta(){
+  if(!confirm('Bắt đầu tải firmware mới từ GitHub và tự khởi động lại? (Yêu cầu ESP32 đã kết nối Wi-Fi nhà có Internet)')) return;
+  let r = await (await fetch('/api/ota?url='+encodeURIComponent(otaIn.value))).text();
+  alert(r === 'OK' ? 'ESP32 đang tải & cập nhật (mất ~30 giây). Vui lòng đợi tự khởi động lại!' : r);
+}
+async function saveMqtt(){
+  if(!inMkey.value) return alert('Nhập mã thiết bị!');
+  await fetch('/api/mqtt?k='+encodeURIComponent(inMkey.value));
+  alert('Đã lưu mã điều khiển từ xa!');
+}
 async function saveWifi(){
   if(!wSsid.value) return alert('Nhập tên Wi-Fi!');
   await fetch('/api/wifi?s='+encodeURIComponent(wSsid.value)+'&p='+encodeURIComponent(wPass.value));
@@ -1143,8 +1280,118 @@ setInterval(poll, 1200); poll();
 </body></html>
 )rawliteral";
 
+
+String buildStatusJson() {
+  String cellsJson = "[";
+  int n = min((int)jkCellCount, 16);
+  for (int i = 0; i < n; i++) {
+    if (i > 0) cellsJson += ",";
+    cellsJson += String(jkCells[i], 3);
+  }
+  cellsJson += "]";
+
+  char head[660];
+  snprintf(head, sizeof(head),
+    "{\"v\":%.1f,\"i\":%.1f,\"w\":%.1f,\"t\":%.1f,\"ah\":%.2f,\"wh\":%.1f,"
+    "\"cyc\":%lu,\"kwh\":%.2f,\"can\":%s,\"chg\":%s,\"full\":%s,"
+    "\"setV\":%.1f,\"setI\":%.1f,\"cutI\":%.1f,\"autoCut\":%s,"
+    "\"fan\":%d,\"fanAuto\":%s,\"fanMan\":%d,\"baud\":%d,\"baudLbl\":\"%s\","
+    "\"jk\":%s,\"soc\":%d,\"bv\":%.2f,\"bi\":%.1f,\"dv\":%.0f,\"bmt\":%.1f,"
+    "\"slp\":%d,\"ver\":\"%s\",\"otaUrl\":\"%s\",\"mKey\":\"%s\",\"mOk\":%s,\"cells\":",
+    actualVoltage, actualCurrent, actualPower, actualTemp, sessionAh, sessionWh,
+    (unsigned long)totalCycles, totalKwh,
+    canOnline ? "true" : "false", isCharging ? "true" : "false",
+    chargeCompleted ? "true" : "false",
+    setVoltage, setCurrent, cutoffCurrent, autoCutoffEn ? "true" : "false",
+    fanCurrentPct, fanAutoMode ? "true" : "false", fanManualPct,
+    canBaudIdx, canBaudLabels[canBaudIdx],
+    jkConnected ? "true" : "false", jkSoc, jkPackV, jkPackI, jkDeltaMv, jkMosTemp,
+    sleepPresetIdx, FW_VERSION, DEFAULT_OTA_URL, mqttKey.c_str(), mqttOnline ? "true" : "false"
+  );
+  return String(head) + cellsJson + "}";
+}
+
+// ================= MQTT CALLBACK & RECONNECT =================
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  String msg;
+  msg.reserve(length + 1);
+  for (unsigned int i = 0; i < length; i++) msg += (char)payload[i];
+  msg.trim();
+
+  if (msg == "power=1") {
+    startCharging();
+    if (!screenAsleep) renderCurrentTab();
+  } else if (msg == "power=0") {
+    stopCharging(false);
+    if (!screenAsleep) renderCurrentTab();
+  } else if (msg == "screen=toggle") {
+    setScreenPower(screenAsleep);
+    if (!screenAsleep) renderCurrentTab();
+  } else if (msg == "ble_scan") {
+    jkNeedScan = true;
+  } else if (msg == "ota=1") {
+    otaUrl = String(DEFAULT_OTA_URL);
+    otaPending = true;
+  } else if (msg.startsWith("set=")) {
+    // Format: set=V,I,cutI,autoCut,fanAuto,fanMan
+    String s = msg.substring(4);
+    float vals[6] = { setVoltage, setCurrent, cutoffCurrent, autoCutoffEn ? 1.0f : 0.0f, fanAutoMode ? 1.0f : 0.0f, (float)fanManualPct };
+    int idx = 0, start = 0;
+    for (int i = 0; i <= (int)s.length() && idx < 6; i++) {
+      if (i == (int)s.length() || s[i] == ',') {
+        vals[idx++] = s.substring(start, i).toFloat();
+        start = i + 1;
+      }
+    }
+    setVoltage    = constrain(vals[0], 42.0f, 58.5f);
+    setCurrent    = constrain(vals[1], 5.0f, 75.0f);
+    cutoffCurrent = constrain(vals[2], 0.5f, 10.0f);
+    autoCutoffEn  = (vals[3] >= 0.5f);
+    fanAutoMode   = (vals[4] >= 0.5f);
+    fanManualPct  = constrain((int)vals[5], 0, 100);
+    saveSettings();
+    updateFanSpeed();
+    if (isCharging) sendZteVoltageCurrent(setVoltage, setCurrent, false);
+    if (!screenAsleep) renderCurrentTab();
+  }
+}
+
+void handleMqttLoop() {
+  if (WiFi.status() != WL_CONNECTED || mqttHost.length() < 3 || mqttKey.length() < 3) {
+    mqttOnline = false;
+    return;
+  }
+  if (!mqttClient.connected()) {
+    mqttOnline = false;
+    if (millis() - lastMqttRetry >= 5000) {
+      lastMqttRetry = millis();
+      mqttClient.setServer(mqttHost.c_str(), mqttPort);
+      mqttClient.setCallback(mqttCallback);
+      String cid = "ZXD4000_" + String((uint32_t)ESP.getEfuseMac(), HEX);
+      bool ok = (mqttUser.length() > 0)
+        ? mqttClient.connect(cid.c_str(), mqttUser.c_str(), mqttPass.c_str())
+        : mqttClient.connect(cid.c_str());
+      if (ok) {
+        mqttOnline = true;
+        String cmdTopic = "zxd4000/" + mqttKey + "/cmd";
+        mqttClient.subscribe(cmdTopic.c_str());
+      }
+    }
+  } else {
+    mqttOnline = true;
+    mqttClient.loop();
+    if (millis() - lastMqttPub >= 2000) {
+      lastMqttPub = millis();
+      String stTopic = "zxd4000/" + mqttKey + "/status";
+      String payload = buildStatusJson();
+      mqttClient.publish(stTopic.c_str(), payload.c_str());
+    }
+  }
+}
+
 void initWebServer() {
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
   if (wifiSsid.length() > 0) {
     WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
     uint32_t t0 = millis();
@@ -1155,31 +1402,7 @@ void initWebServer() {
   server.on("/", []() { server.send_P(200, "text/html", WEB_HTML); });
 
   server.on("/api/status", []() {
-    String cellsJson = "[";
-    int n = min((int)jkCellCount, 16);
-    for (int i = 0; i < n; i++) {
-      if (i > 0) cellsJson += ",";
-      cellsJson += String(jkCells[i], 3);
-    }
-    cellsJson += "]";
-
-    char head[460];
-    snprintf(head, sizeof(head),
-      "{\"v\":%.1f,\"i\":%.1f,\"w\":%.1f,\"t\":%.1f,\"ah\":%.2f,\"wh\":%.1f,"
-      "\"cyc\":%lu,\"kwh\":%.2f,\"can\":%s,\"chg\":%s,\"full\":%s,"
-      "\"setV\":%.1f,\"setI\":%.1f,\"cutI\":%.1f,\"autoCut\":%s,"
-      "\"fan\":%d,\"fanAuto\":%s,\"fanMan\":%d,\"baud\":%d,\"baudLbl\":\"%s\","
-      "\"jk\":%s,\"soc\":%d,\"bv\":%.2f,\"bi\":%.1f,\"dv\":%.0f,\"bmt\":%.1f,\"cells\":",
-      actualVoltage, actualCurrent, actualPower, actualTemp, sessionAh, sessionWh,
-      (unsigned long)totalCycles, totalKwh,
-      canOnline ? "true" : "false", isCharging ? "true" : "false",
-      chargeCompleted ? "true" : "false",
-      setVoltage, setCurrent, cutoffCurrent, autoCutoffEn ? "true" : "false",
-      fanCurrentPct, fanAutoMode ? "true" : "false", fanManualPct,
-      canBaudIdx, canBaudLabels[canBaudIdx],
-      jkConnected ? "true" : "false", jkSoc, jkPackV, jkPackI, jkDeltaMv, jkMosTemp, sleepPresetIdx
-    );
-    server.send(200, "application/json", String(head) + cellsJson + "}");
+    server.send(200, "application/json", buildStatusJson());
   });
 
   server.on("/api/screen", []() {
@@ -1188,9 +1411,33 @@ void initWebServer() {
     server.send(200, "text/plain", screenAsleep ? "OFF" : "ON");
   });
 
-  server.on("/api/bms_scan", []() {
-    jkNeedScan = true;
-    server.send(200, "text/plain", "SCANNING");
+  server.on("/api/ble_scan", []() {
+    scanBleDevicesToList();
+    String json = "[";
+    for (int i = 0; i < bleListCount; i++) {
+      if (i > 0) json += ",";
+      String safeName = bleList[i].name;
+      safeName.replace("\"", "");
+      safeName.replace("\\", "");
+      json += "{\"name\":\"" + safeName + "\",\"mac\":\"" + bleList[i].mac +
+              "\",\"type\":" + String(bleList[i].addrType) +
+              ",\"rssi\":" + String(bleList[i].rssi) +
+              ",\"jk\":" + String(bleList[i].isJk ? "true" : "false") + "}";
+    }
+    json += "]";
+    server.send(200, "application/json", json);
+  });
+
+  server.on("/api/ble_connect", []() {
+    if (!server.hasArg("mac")) { server.send(400, "text/plain", "FAIL"); return; }
+    jkMac      = server.arg("mac");
+    jkAddrType = server.hasArg("type") ? (uint8_t)server.arg("type").toInt() : 0;
+    jkName     = server.hasArg("name") ? server.arg("name") : jkMac;
+    saveJkMac();
+    bool ok = connectJkBmsByMac(jkMac, jkAddrType);
+    drawHeaderAndTabs();
+    if (!screenAsleep && currentTab == TAB_BMS) drawBmsTab();
+    server.send(200, "text/plain", ok ? "OK" : "FAIL");
   });
 
   server.on("/api/canlog", []() {
@@ -1230,6 +1477,27 @@ void initWebServer() {
     server.send(200, "text/plain", "OK");
   });
 
+  server.on("/api/ota", []() {
+    if (WiFi.status() != WL_CONNECTED) {
+      server.send(200, "text/plain", "Loi: Hay ket noi ESP32 vao Wi-Fi nha co Internet truoc!");
+      return;
+    }
+    otaUrl = server.hasArg("url") && server.arg("url").length() > 10 ? server.arg("url") : String(DEFAULT_OTA_URL);
+    otaPending = true;
+    server.send(200, "text/plain", "OK");
+  });
+
+  server.on("/api/mqtt", []() {
+    if (server.hasArg("k")) {
+      mqttKey = server.arg("k");
+      prefs.begin("zxd4000", false);
+      prefs.putString("mKey", mqttKey);
+      prefs.end();
+      if (mqttClient.connected()) mqttClient.disconnect();
+      server.send(200, "text/plain", "OK");
+    } else server.send(400, "text/plain", "ERR");
+  });
+
   server.on("/api/wifi", []() {
     if (server.hasArg("s")) {
       prefs.begin("zxd4000", false);
@@ -1243,6 +1511,44 @@ void initWebServer() {
   });
 
   server.begin();
+}
+
+
+// ================= CẬP NHẬT FIRMWARE ONLINE (HTTPS OTA) =================
+void performOnlineOta(const String& url) {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  // Tắt sạc an toàn trước khi cập nhật
+  if (isCharging) stopCharging(false);
+  else sendZtePowerState(false);
+
+  // Giải phóng RAM Bluetooth BLE để đủ bộ nhớ cho kết nối HTTPS GitHub
+  if (jkClient && jkClient->isConnected()) jkClient->disconnect();
+  NimBLEDevice::deinit(true);
+  delay(200);
+
+  setScreenPower(true);
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.drawString("DANG CAP NHAT ONLINE...", 160, 100, 2);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("Khong tat nguon ESP32!", 160, 130, 1);
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  httpUpdate.rebootOnUpdate(true);
+
+  t_httpUpdate_return ret = httpUpdate.update(client, url);
+  if (ret != HTTP_UPDATE_OK) {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.drawString("CAP NHAT THAT BAI!", 160, 100, 2);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString(httpUpdate.getLastErrorString().c_str(), 160, 130, 1);
+    delay(3000);
+    ESP.restart();
+  }
 }
 
 // ================= SETUP & LOOP =================
@@ -1270,6 +1576,7 @@ void setup() {
 
   initFanPWM();
   initCAN(canBaudIdx);
+  mqttClient.setBufferSize(1024);
   initWebServer();
 
   // Tự động kết nối lại JK BMS đã lưu nếu có
@@ -1283,6 +1590,8 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  handleMqttLoop();
+  if (otaPending) { otaPending = false; delay(300); performOnlineOta(otaUrl); }
   handleTouch();
 
   // Giữ nút BOOT (IO0) trên mạch 3 giây để vào cân chỉnh cảm ứng bất cứ lúc nào
