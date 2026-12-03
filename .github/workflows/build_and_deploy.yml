@@ -1,0 +1,66 @@
+name: Build ESP32 Firmware & Deploy Web Flasher
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: pip install -U platformio
+
+      - name: Build CYD ILI9341 & ST7789
+        run: |
+          pio run -e cyd_ili9341
+          pio run -e cyd_st7789
+
+      - name: Collect binaries into web/firmware
+        run: |
+          BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name "boot_app0.bin" | head -n 1)
+          mkdir -p web/firmware/ili9341 web/firmware/st7789
+
+          cp .pio/build/cyd_ili9341/bootloader.bin web/firmware/ili9341/
+          cp .pio/build/cyd_ili9341/partitions.bin web/firmware/ili9341/
+          cp "$BOOT_APP0"                          web/firmware/ili9341/boot_app0.bin
+          cp .pio/build/cyd_ili9341/firmware.bin   web/firmware/ili9341/
+
+          cp .pio/build/cyd_st7789/bootloader.bin  web/firmware/st7789/
+          cp .pio/build/cyd_st7789/partitions.bin  web/firmware/st7789/
+          cp "$BOOT_APP0"                          web/firmware/st7789/boot_app0.bin
+          cp .pio/build/cyd_st7789/firmware.bin    web/firmware/st7789/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
