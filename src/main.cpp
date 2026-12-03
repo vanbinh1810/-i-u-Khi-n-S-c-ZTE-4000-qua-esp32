@@ -42,7 +42,7 @@ uint32_t lastMqttPub   = 0;
 
 
 // ================= CẤU HÌNH UPDATE ONLINE (OTA TỪ GITHUB) =================
-#define FW_VERSION "v2.7"
+#define FW_VERSION "v2.8"
 #ifdef ST7789_DRIVER
   const char* DEFAULT_OTA_URL = "https://vanbinh1810.github.io/-i-u-Khi-n-S-c-ZTE-4000-qua-esp32/firmware/st7789/firmware.bin";
 #else
@@ -1001,10 +1001,11 @@ void drawSettingsTab() {
   drawBtn(6,   125, 150, 28, TFT_PURPLE, canBtn, 2);
   drawBtn(164, 125, 150, 28, 0x79E0,     slpBtn, 2);
 
-  // Hàng 5: Cân cảm ứng | Tắt màn hình | Lưu Flash
-  drawBtn(6,   164, 100, 32, TFT_BLUE,      "CAN CAM", 1);
-  drawBtn(110, 164, 100, 32, TFT_RED,       "TAT MAN", 1);
-  drawBtn(214, 164, 100, 32, TFT_DARKGREEN, "LUU FLASH", 1);
+  // Hàng 5: Cân cảm ứng | Tắt màn | Update OTA | Lưu Flash
+  drawBtn(4,   164, 74, 32, TFT_BLUE,      "CAN CAM", 1);
+  drawBtn(82,  164, 74, 32, TFT_RED,       "TAT MAN", 1);
+  drawBtn(160, 164, 74, 32, TFT_ORANGE,    "OTA",     2);
+  drawBtn(238, 164, 78, 32, TFT_DARKGREEN, "LUU",     2);
 }
 
 void drawHistoryTab() {
@@ -1188,13 +1189,23 @@ void handleTouch() {
         drawSettingsTab();
       }
     } else if (y >= 164 && y <= 196) {
-      if (x <= 106) {
+      if (x < 80) {
         runTouchCalibration();
-      } else if (x <= 210) {
+      } else if (x < 158) {
         setScreenPower(false);
+      } else if (x < 236) {
+        if (WiFi.status() != WL_CONNECTED) {
+          drawBtn(160, 164, 74, 32, TFT_RED, "NO WIFI", 1);
+          delay(1200);
+          drawSettingsTab();
+        } else {
+          drawBtn(160, 164, 74, 32, TFT_BLUE, "OTA...", 1);
+          otaUrl = String(DEFAULT_OTA_URL);
+          otaPending = true;
+        }
       } else {
         saveSettings();
-        drawBtn(214, 164, 100, 32, TFT_BLUE, "DA LUU!", 1);
+        drawBtn(238, 164, 78, 32, TFT_BLUE, "OK!", 2);
         delay(300);
         drawSettingsTab();
       }
