@@ -1,6 +1,6 @@
 {
   "name": "ZTE ZXD4000 Smart Charger (ESP32 2.8\" ILI9341)",
-  "version": "2.1.0",
+  "version": "2.7.0",
   "new_install_prompt_erase": true,
   "builds": [
     {
