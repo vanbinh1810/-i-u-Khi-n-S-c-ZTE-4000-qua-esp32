@@ -24,9 +24,9 @@ Bộ firmware điều khiển nguồn sạc **ZTE ZXD4000 (42–58.5V, 5–75A, 
    - Tự động thử kết nối lại Wi-Fi nhà khi khởi động ở chế độ phát Wi-Fi dự phòng (`ZXD4000_Charger`), hỗ trợ `http://zxd4000.local` và xuất lịch sử sạc ra file CSV.
 
 ## Mật khẩu mặc định
-- Wi-Fi phát dự phòng `ZXD4000_Charger`: `0869924488`
-- Trang Web LAN (`http://192.168.4.1` hoặc IP trong mạng nhà): tài khoản `admin` / `0869924488`
-- Khóa ký lệnh điều khiển 4G (nhập ở trang `remote.html`): `0869924488`
+- Wi-Fi phát dự phòng `ZXD4000_Charger`: `Binh2026`
+- Trang Web LAN (`http://192.168.4.1` hoặc IP trong mạng nhà): tài khoản `admin` / `Binh2026`
+- Khóa ký lệnh điều khiển 4G (nhập ở trang `remote.html`): `Binh2026`
 - Có thể đổi lại trong trang Web LAN; khi cập nhật lên bản này, các mật khẩu sẽ được đặt về giá trị trên một lần.
 
 ## Sơ đồ đấu nối phần cứng
