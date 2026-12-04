@@ -337,7 +337,7 @@ async function sendSignedCmd(cmd){
     client.publish(`zxd4000/${key}/cmd`, 'power=0');
     return;
   }
-  if(!sec || sec.length < 8){
+  if(!sec || sec.length < 6){
     return alert('Vui lòng nhập Khóa bí mật ký lệnh HMAC (xem trong Web LAN hoặc chạm thanh đầu màn hình 2.8")!');
   }
   if(!rxActive || !localSeq){
