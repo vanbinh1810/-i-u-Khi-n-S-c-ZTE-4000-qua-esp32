@@ -1,6 +1,6 @@
 {
-  "name": "ZTE ZXD4000 Smart Charger (ESP32 2.8\" ST7789)",
-  "version": "2.8.0",
+  "name": "ZTE ZXD4000 Smart Charger + JK BMS (ESP32 2.8\" ST7789)",
+  "version": "3.0.0",
   "new_install_prompt_erase": true,
   "builds": [
     {

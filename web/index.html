@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.8 — Hỗ trợ 4G MQTT & OTA) - ESP32 2.8" CYD</title>
+  <title>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS v3.0 — ESP32 2.8" CYD</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
+    * { box-sizing: border-box; }
     body {
       font-family: system-ui, -apple-system, sans-serif;
       background: #0f172a;
@@ -16,15 +17,26 @@
       justify-content: center;
     }
     .box {
-      max-width: 560px;
+      max-width: 580px;
       width: 100%;
       background: #1e293b;
-      border-radius: 16px;
+      border: 1px solid #334155;
+      border-radius: 18px;
       padding: 24px;
       box-shadow: 0 12px 32px rgba(0,0,0,0.4);
     }
+    .badge {
+      display: inline-block;
+      background: #065f46;
+      color: #6ee7b7;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
     h1 { margin: 0 0 8px; font-size: 22px; color: #38bdf8; }
-    p { color: #cbd5e1; line-height: 1.5; font-size: 14px; }
+    p { color: #cbd5e1; line-height: 1.55; font-size: 14px; margin: 8px 0; }
     .opts { display: flex; flex-direction: column; gap: 10px; margin: 18px 0; }
     label.opt {
       display: flex; align-items: center; gap: 10px;
@@ -32,37 +44,44 @@
       border: 1px solid #334155; cursor: pointer;
     }
     label.opt:hover { border-color: #38bdf8; }
-    .flash-wrap { text-align: center; margin: 22px 0; }
+    .flash-wrap { text-align: center; margin: 20px 0 14px; }
     esp-web-install-button button {
-      background: #2563eb; color: #fff; border: none;
+      background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; border: none;
       padding: 14px 28px; border-radius: 10px; font-size: 16px;
-      font-weight: 600; cursor: pointer;
+      font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,.4);
     }
-    esp-web-install-button button:hover { background: #1d4ed8; }
+    esp-web-install-button button:hover { opacity: 0.94; }
     .note {
       background: #0f172a; border-left: 4px solid #10b981;
-      padding: 12px 14px; border-radius: 8px; font-size: 13px; color: #cbd5e1;
+      padding: 12px 14px; border-radius: 8px; font-size: 13px; color: #cbd5e1; line-height: 1.6;
+      margin-top: 12px;
+    }
+    .feat {
+      background: #0f172a; border-left: 4px solid #38bdf8;
+      padding: 12px 14px; border-radius: 8px; font-size: 13px; color: #cbd5e1; line-height: 1.55;
+      margin-top: 12px;
     }
     code { background: #334155; padding: 2px 6px; border-radius: 4px; color: #fde047; }
   </style>
 </head>
 <body>
   <div class="box">
-    <h1>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (v2.8 — Hỗ trợ 4G MQTT & OTA)</h1>
-    <p>Dành cho màn hình <strong>ESP32 2.8 inch (ESP32-2432S028R / CYD)</strong>. Cắm cáp USB vào máy tính, dùng trình duyệt <strong>Google Chrome</strong> hoặc <strong>Microsoft Edge</strong> để nạp trực tiếp không cần cài Arduino IDE.</p>
+    <span class="badge">PHIÊN BẢN MỚI v3.0 — BẢO VỆ AN TOÀN & KÝ LỆNH 4G HMAC</span>
+    <h1>Nạp Firmware Sạc ZTE ZXD4000 + JK BMS (ESP32 2.8" CYD)</h1>
+    <p>Dành cho màn hình cảm ứng <strong>ESP32-2432S028R (2.8 inch)</strong>. Cắm cáp USB vào máy tính, mở bằng <strong>Google Chrome</strong> hoặc <strong>Microsoft Edge</strong> để nạp trực tiếp 1 chạm.</p>
 
     <div class="opts">
       <label class="opt">
         <input type="radio" name="ver" value="manifest_ili9341.json" checked />
         <div>
-          <strong>Bản CYD 1 cổng Micro-USB (ILI9341)</strong><br />
+          <strong>Bản CYD 1 cổng Micro-USB (ILI9341 — v3.0)</strong><br />
           <small style="color:#94a3b8">Phổ biến nhất — chọn bản này trước</small>
         </div>
       </label>
       <label class="opt">
         <input type="radio" name="ver" value="manifest_st7789.json" />
         <div>
-          <strong>Bản CYD 2 cổng USB-C (ST7789)</strong><br />
+          <strong>Bản CYD 2 cổng Micro-USB + USB-C (ST7789 — v3.0)</strong><br />
           <small style="color:#94a3b8">Chọn nếu nạp bản trên bị trắng màn hình hoặc ngược màu</small>
         </div>
       </label>
@@ -70,26 +89,36 @@
 
     <div class="flash-wrap">
       <esp-web-install-button id="flashBtn" manifest="manifest_ili9341.json">
-        <button slot="activate">⚡ NẠP FIRMWARE QUA CHROME</button>
+        <button slot="activate">⚡ NẠP FIRMWARE v3.0 QUA CHROME</button>
       </esp-web-install-button>
     </div>
 
-    
-    <div style="text-align:center;margin:14px 0">
-      <a href="remote.html" style="display:inline-block;background:#059669;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600;font-size:15px">🌐 MỞ TRANG ĐIỀU KHIỂN TỪ XA QUA 4G</a>
+    <div style="text-align:center;margin:12px 0">
+      <a href="remote.html" style="display:inline-block;background:linear-gradient(135deg,#059669,#047857);color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:15px">🌐 MỞ TRANG ĐIỀU KHIỂN TỪ XA QUA 4G</a>
     </div>
-<div class="note">
-      <strong>Sơ đồ chân nhanh:</strong><br />
-      • Cổng <code>CN1</code> → SN65HVD230: <code>3V3→VCC</code>, <code>GND→GND</code>, <code>IO22→CTX</code>, <code>IO27→CRX</code><br />
-      • Quạt PWM 25 kHz: <code>GPIO 26</code> (cổng P4)<br />
-      • Sau khi nạp xong, kết nối Wi-Fi <code>ZXD4000_Charger</code> (mật khẩu <code>12345678</code>), mở <code>http://192.168.4.1</code> để nhập Wi-Fi nhà bạn và điều khiển từ xa.
+
+    <div class="feat">
+      <strong>Nâng cấp nổi bật bản v3.0:</strong><br />
+      • Bảo mật điều khiển 4G MQTT bằng chữ ký <code>HMAC-SHA256</code> chống chiếm quyền từ xa<br />
+      • Bảo vệ tự động: quá áp từng cell JK BMS, quá nhiệt ZXD4000/BMS, giảm dòng theo nhiệt độ, khởi động mềm &amp; cắt theo mức <code>SOC %</code> mục tiêu (80% / 90% / 100%)<br />
+      • Tự nhận diện chuẩn JK BMS <code>24S / 32S</code> (hỗ trợ tới 32 cell), nút nhường BLE cho App điện thoại &amp; tự phục hồi bus CAN khi nhiễu
+    </div>
+
+    <div class="note">
+      <strong>Sơ đồ đấu dây nhanh:</strong><br />
+      • Cổng <code>CN1</code> → mạch CAN SN65HVD230: <code>3V3→VCC</code>, <code>GND→GND</code>, <code>IO22→CTX</code>, <code>IO27→CRX</code><br />
+      • Điều tốc quạt PWM 25 kHz: <code>GPIO 26</code><br />
+      • Nạp xong lần đầu: kết nối Wi-Fi <code>ZXD4000_Charger</code> (mật khẩu <code>12345678</code>), mở <code>http://192.168.4.1</code> để nhập Wi-Fi nhà và bấm <strong>Mở trang 4G (Tự điền)</strong>. Chạm thanh đầu màn hình 2.8" để xem nhanh IP &amp; Mã 4G bất cứ lúc nào.
     </div>
   </div>
 
   <script>
     const btn = document.getElementById('flashBtn');
     document.querySelectorAll('input[name="ver"]').forEach(el => {
-      el.addEventListener('change', () => { btn.manifest = el.value; });
+      el.addEventListener('change', () => {
+        btn.setAttribute('manifest', el.value);
+        btn.manifest = el.value;
+      });
     });
   </script>
 </body>
