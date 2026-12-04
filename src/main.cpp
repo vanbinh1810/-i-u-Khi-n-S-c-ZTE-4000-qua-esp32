@@ -62,10 +62,11 @@ uint32_t lastMqttPub   = 0;
 bool     forceMqttPub  = false;
 
 // ================= WI-FI DỰ PHÒNG (AP) & BẢO MẬT WEB LAN =================
-#define DEFAULT_PASS "0869924488"                 // Mật khẩu mặc định chung (AP, Web LAN, Khóa ký 4G)
+#define DEFAULT_PASS "Binh2026"                   // Mật khẩu chung: Wi-Fi AP, Web LAN & Khóa ký 4G
+#define AP_WIFI_PASS DEFAULT_PASS
 #define SHOP_INFO    "Binh Ebike Hue : 0869924488" // Dòng thông tin hiển thị đầu màn hình
 const char* AP_SSID = "ZXD4000_Charger";
-const char* AP_PASS = DEFAULT_PASS;
+const char* AP_PASS = AP_WIFI_PASS;
 String   webPw         = DEFAULT_PASS; // Mật khẩu HTTP Basic Auth (user: admin)
 bool     apMode        = false;
 uint32_t credUntilMs   = 0;
@@ -315,14 +316,14 @@ void loadSettingsAndHistory() {
   mqttSecret     = prefs.getString("mSec", DEFAULT_PASS);
   webPw          = prefs.getString("wPw", DEFAULT_PASS);
   // Chuyển đổi 1 lần: đặt toàn bộ mật khẩu về mặc định chung (người dùng vẫn đổi lại được sau đó)
-  if (prefs.getInt("pwVer", 0) < 2) {
+  if (prefs.getInt("pwVer", 0) < 4) {
     mqttSecret = DEFAULT_PASS;
     webPw      = DEFAULT_PASS;
     prefs.putString("mSec", mqttSecret);
     prefs.putString("wPw", webPw);
-    prefs.putInt("pwVer", 2);
+    prefs.putInt("pwVer", 4);
   }
-  if (mqttSecret.length() < 8) {
+  if (mqttSecret.length() < 6) {
     mqttSecret = DEFAULT_PASS;
     prefs.putString("mSec", mqttSecret);
   }
@@ -1803,7 +1804,7 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
       <button style="white-space:nowrap;background:#475569" onclick="regenMqtt()">Tạo mới</button>
     </div>
     <div class="row">
-      <input id="inMsec" type="text" placeholder="Khóa bí mật ký lệnh (tối thiểu 10 ký tự)">
+      <input id="inMsec" type="text" placeholder="Khóa bí mật ký lệnh (tối thiểu 6 ký tự)">
     </div>
     <div class="row">
       <button style="flex:1;background:#0284c7" onclick="saveMqtt()">Lưu Mã 4G</button>
@@ -2036,7 +2037,7 @@ async function saveOfflineDef(){
 }
 
 async function saveMqtt(){
-  if(inMkey.value.trim().length < 6 || inMsec.value.trim().length < 10) return alert('Mã thiết bị >= 6 ký tự và Khóa bí mật >= 10 ký tự!');
+  if(inMkey.value.trim().length < 6 || inMsec.value.trim().length < 6) return alert('Mã thiết bị >= 6 ký tự và Khóa bí mật >= 6 ký tự!');
   await fetch('/api/mqtt?k='+encodeURIComponent(inMkey.value.trim())+'&s='+encodeURIComponent(inMsec.value.trim()));
   alert('Đã lưu Mã thiết bị & Khóa bảo mật 4G!');
 }
@@ -2172,7 +2173,7 @@ String buildStatusJson(bool forMqtt = false) {
 // Định dạng gói lệnh từ xa: "<lenh>|<seq>|<hmac_sha256_hex>"
 // Riêng lệnh khẩn cấp "power=0" luôn được chấp nhận ngay để đảm bảo an toàn ngắt sạc.
 static bool verifyMqttCommand(const String& cmd, uint32_t seq, String sig) {
-  if (mqttSecret.length() < 8 || sig.length() != 64) return false;
+  if (mqttSecret.length() < 6 || sig.length() != 64) return false;
   // Cửa sổ trượt chống phát lại: seq phải lớn hơn mqttSeq hiện tại (tối đa +64 bước)
   uint32_t delta = seq - mqttSeq;
   if (delta == 0 || delta > 64) return false;
@@ -2580,7 +2581,7 @@ void initWebServer() {
       mqttKey = server.arg("k");
       prefs.begin("zxd4000", false);
       prefs.putString("mKey", mqttKey);
-      if (server.hasArg("s") && server.arg("s").length() >= 10) {
+      if (server.hasArg("s") && server.arg("s").length() >= 6) {
         mqttSecret = server.arg("s");
         prefs.putString("mSec", mqttSecret);
       }
