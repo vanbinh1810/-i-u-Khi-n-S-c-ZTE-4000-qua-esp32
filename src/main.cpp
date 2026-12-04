@@ -62,9 +62,11 @@ uint32_t lastMqttPub   = 0;
 bool     forceMqttPub  = false;
 
 // ================= WI-FI DỰ PHÒNG (AP) & BẢO MẬT WEB LAN =================
+#define DEFAULT_PASS "0869924488"                 // Mật khẩu mặc định chung (AP, Web LAN, Khóa ký 4G)
+#define SHOP_INFO    "Binh Ebike Hue : 0869924488" // Dòng thông tin hiển thị đầu màn hình
 const char* AP_SSID = "ZXD4000_Charger";
-const char* AP_PASS = "12345678";
-String   webPw         = ""; // Tùy chọn mật khẩu HTTP Basic Auth (user: admin)
+const char* AP_PASS = DEFAULT_PASS;
+String   webPw         = DEFAULT_PASS; // Mật khẩu HTTP Basic Auth (user: admin)
 bool     apMode        = false;
 uint32_t credUntilMs   = 0;
 
@@ -310,14 +312,22 @@ void loadSettingsAndHistory() {
     mqttKey = defaultDeviceKey();
     prefs.putString("mKey", mqttKey);
   }
-  mqttSecret     = prefs.getString("mSec", "");
-  if (mqttSecret.length() < 10) {
-    mqttSecret = randomToken(14);
+  mqttSecret     = prefs.getString("mSec", DEFAULT_PASS);
+  webPw          = prefs.getString("wPw", DEFAULT_PASS);
+  // Chuyển đổi 1 lần: đặt toàn bộ mật khẩu về mặc định chung (người dùng vẫn đổi lại được sau đó)
+  if (prefs.getInt("pwVer", 0) < 2) {
+    mqttSecret = DEFAULT_PASS;
+    webPw      = DEFAULT_PASS;
+    prefs.putString("mSec", mqttSecret);
+    prefs.putString("wPw", webPw);
+    prefs.putInt("pwVer", 2);
+  }
+  if (mqttSecret.length() < 8) {
+    mqttSecret = DEFAULT_PASS;
     prefs.putString("mSec", mqttSecret);
   }
   mqttUser       = prefs.getString("mUser", "");
   mqttPass       = prefs.getString("mPass", "");
-  webPw          = prefs.getString("wPw", "");
   jkMac          = prefs.getString("jkMac", "");
   jkAddrType     = prefs.getUChar("jkType", 0);
   jk32sMode      = prefs.getBool("jk32s", true);
@@ -1175,10 +1185,15 @@ void drawBtn(int x, int y, int w, int h, uint16_t bg, const char* txt, uint8_t f
 void drawHeaderAndTabs() {
   if (credUntilMs > millis()) return;
   tft.fillRect(0, 0, 320, 24, TFT_NAVY);
+  // Dòng 1: Thông tin cửa hàng
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_YELLOW, TFT_NAVY);
+  tft.drawString(SHOP_INFO, 160, 6, 1);
+  // Dòng 2: IP & trạng thái kết nối
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_NAVY);
   String ipStr = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
-  tft.drawString((apMode ? "AP:" : "IP:") + ipStr, 4, 12, 1);
+  tft.drawString((apMode ? "AP:" : "IP:") + ipStr, 4, 17, 1);
 
   char st[36];
   snprintf(st, sizeof(st), "4G:%s JK:%s %s:%s",
@@ -1187,7 +1202,7 @@ void drawHeaderAndTabs() {
            canBaudLabels[canBaudIdx], canOnline ? "OK" : "--");
   tft.setTextDatum(MR_DATUM);
   tft.setTextColor((canOnline || jkConnected) ? TFT_GREEN : TFT_YELLOW, TFT_NAVY);
-  tft.drawString(st, 316, 12, 1);
+  tft.drawString(st, 316, 17, 1);
 
   drawBtn(2,   210, 61, 28, currentTab == TAB_MAIN     ? TFT_BLUE : 0x2104, "SAC",  2);
   drawBtn(66,  210, 61, 28, currentTab == TAB_BMS      ? TFT_BLUE : 0x2104, "BMS",  2);
@@ -1695,6 +1710,7 @@ const char WEB_HTML[] PROGMEM = R"rawliteral(
 </style>
 </head>
 <body>
+  <div style="text-align:center;background:linear-gradient(90deg,#f59e0b,#ef4444);color:#fff;font-weight:700;font-size:16px;padding:9px;border-radius:10px;margin-bottom:10px">🛵 Bình Ebike Huế : <a href="tel:0869924488" style="color:#fff">0869924488</a></div>
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
     <div>
       <h3 style="margin:0;color:#38bdf8">⚡ ZXD4000 + JK BMS <small id="topVer" style="color:#94a3b8;font-size:12px">v3.0</small></h3>
@@ -2689,6 +2705,9 @@ void setup() {
   tft.fillScreen(TFT_BLACK);
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.drawString(SHOP_INFO, 160, 72, 2);
+  tft.setTextColor(TFT_CYAN, TFT_BLACK);
   tft.drawString("ZXD4000 + JK BMS Smart Charger " FW_VERSION, 160, 102, 2);
   tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   tft.drawString("Dang khoi dong Wi-Fi, CAN & BLE...", 160, 132, 1);

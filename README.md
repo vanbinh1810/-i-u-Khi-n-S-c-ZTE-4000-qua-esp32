@@ -1,5 +1,7 @@
 # ZTE ZXD4000 Smart Charger + JK BMS BLE v3.0 (ESP32 2.8" CYD)
 
+**🛵 Bình Ebike Huế : 0869924488**
+
 Bộ firmware điều khiển nguồn sạc **ZTE ZXD4000 (42–58.5V, 5–75A, CAN Bus)** kết hợp giám sát không dây **JK BMS (Bluetooth BLE)** trên màn hình cảm ứng **ESP32-2432S028R (2.8 inch CYD — hỗ trợ cả ILI9341 và ST7789)**, tích hợp sẵn **Web Flasher (Chrome USB)**, **OTA trực tuyến** và **Điều khiển từ xa qua 4G (MQTT ký số HMAC-SHA256)**.
 
 ## Liên kết trực tiếp
@@ -20,6 +22,12 @@ Bộ firmware điều khiển nguồn sạc **ZTE ZXD4000 (42–58.5V, 5–75A, 
    - Tự động khôi phục trình điều khiển TWAI CAN khi rơi vào trạng thái `BUS_OFF` và xóa số đo ảo khi mất CAN.
    - Kết nối BLE JK BMS chạy bất đồng bộ trong `loop()` (không làm nghẽn Web/CAN), tự nhận diện chuẩn khung `JK02_24S` / `JK02_32S`, hiển thị tới **32 cell**, tự nhắc luồng `0x96` định kỳ tránh đứng dữ liệu, và có nút **Nhường BLE cho App ĐT**.
    - Tự động thử kết nối lại Wi-Fi nhà khi khởi động ở chế độ phát Wi-Fi dự phòng (`ZXD4000_Charger`), hỗ trợ `http://zxd4000.local` và xuất lịch sử sạc ra file CSV.
+
+## Mật khẩu mặc định
+- Wi-Fi phát dự phòng `ZXD4000_Charger`: `0869924488`
+- Trang Web LAN (`http://192.168.4.1` hoặc IP trong mạng nhà): tài khoản `admin` / `0869924488`
+- Khóa ký lệnh điều khiển 4G (nhập ở trang `remote.html`): `0869924488`
+- Có thể đổi lại trong trang Web LAN; khi cập nhật lên bản này, các mật khẩu sẽ được đặt về giá trị trên một lần.
 
 ## Sơ đồ đấu nối phần cứng
 - **Cổng CN1 trên CYD 2.8" → Module thu phát CAN `SN65HVD230`:**
